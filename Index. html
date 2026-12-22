@@ -1,0 +1,305 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Ajedrez Clásico Directo</title>
+  <style>
+    :root {
+      --bg: #1a1410;
+      --panel: #261e18;
+      --light: #f0d9b5;
+      --dark: #b58863;
+      --accent: #25d366;
+      --accent-dark: #1aa34d;
+      --text: #fff7ed;
+      --muted: #d6c3b0;
+      --select: #84cc16;
+    }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      display: flex;
+      justify-content: center;
+      padding: 14px;
+    }
+    .app {
+      width: 100%;
+      max-width: 520px;
+      background: var(--panel);
+      border-radius: 16px;
+      padding: 16px;
+      box-shadow: 0 12px 32px rgba(0,0,0,0.45);
+    }
+    h1 { margin: 0 0 4px; font-size: 1.35rem; text-align: center; }
+    .status { text-align: center; color: var(--muted); margin-bottom: 12px; font-size: 0.95rem; }
+    .board {
+      display: grid;
+      grid-template-columns: repeat(8, 1fr);
+      width: 100%;
+      aspect-ratio: 1 / 1;
+      border-radius: 10px;
+      overflow: hidden;
+      border: 3px solid #5c3d28;
+    }
+    .cell {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: clamp(1.6rem, 7vw, 2.8rem);
+      cursor: pointer;
+      user-select: none;
+    }
+    .cell.light { background: var(--light); color: #1a1410; }
+    .cell.dark { background: var(--dark); color: #1a1410; }
+    .cell.selected { outline: 4px solid var(--select); outline-offset: -4px; }
+    .row { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+    input, textarea {
+      width: 100%;
+      padding: 10px 12px;
+      border-radius: 10px;
+      border: 1px solid #5c3d28;
+      background: #140f0c;
+      color: var(--text);
+      font-size: 0.95rem;
+    }
+    button {
+      flex: 1;
+      min-width: 130px;
+      padding: 11px 12px;
+      border: 0;
+      border-radius: 10px;
+      font-weight: 700;
+      cursor: pointer;
+      background: #44352a;
+      color: var(--text);
+    }
+    button.wa { background: var(--accent); color: #0b2414; }
+    button.wa:hover { background: var(--accent-dark); color: #fff; }
+    .box { margin-top: 12px; display: grid; gap: 8px; }
+    .msg { font-size: 0.85rem; color: #86efac; min-height: 18px; text-align: center; }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <h1>Ajedrez Clásico Directo</h1>
+    <div id="status" class="status">Turno de las Blancas</div>
+    <div id="board" class="board"></div>
+
+    <div class="box">
+      <input id="phone" type="tel" placeholder="Número de WhatsApp (ej. 50688888888)" />
+      <div class="row" style="margin-top:0;">
+        <button class="wa" onclick="sendWhatsApp()">Enviar jugada por WhatsApp</button>
+        <button onclick="copyLink()">Copiar enlace</button>
+      </div>
+      <div class="row" style="margin-top:0;">
+        <button onclick="undoMove()">Deshacer</button>
+        <button onclick="resetGame()">Reiniciar</button>
+      </div>
+      <textarea id="manualInput" rows="2" placeholder="Pega aquí un enlace con ?p= o el código FEN"></textarea>
+      <button onclick="loadManual()">Cargar enlace o código</button>
+      <div id="msg" class="msg"></div>
+    </div>
+  </div>
+
+  <script>
+    const GLYPHS = {
+      K: '♔', Q: '♕', R: '♖', B: '♗', N: '♘', P: '♙',
+      k: '♚', q: '♛', r: '♜', b: '♝', n: '♞', p: '♟'
+    };
+    const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+
+    let state = parseFen(START_FEN);
+    let history = [];
+    let selected = null;
+
+    function parseFen(fen) {
+      const parts = (fen || '').trim().split(/\s+/);
+      const rows = (parts[0] || '').split('/');
+      if (rows.length !== 8) return null;
+      const board = Array.from({ length: 8 }, () => Array(8).fill(''));
+      for (let r = 0; r < 8; r++) {
+        let c = 0;
+        for (const ch of rows[r]) {
+          if (ch >= '1' && ch <= '8') {
+            c += Number(ch);
+          } else if (GLYPHS[ch]) {
+            if (c >= 8) return null;
+            board[r][c++] = ch;
+          } else {
+            return null;
+          }
+        }
+        if (c !== 8) return null;
+      }
+      return {
+        board,
+        turn: parts[1] === 'b' ? 'b' : 'w',
+        castling: parts[2] || 'KQkq',
+        enPassant: parts[3] || '-',
+        halfmove: parts[4] || '0',
+        fullmove: parts[5] || '1'
+      };
+    }
+
+    function toFen(s) {
+      const rows = s.board.map(row => {
+        let out = '', empty = 0;
+        for (const cell of row) {
+          if (!cell) empty++;
+          else {
+            if (empty) { out += empty; empty = 0; }
+            out += cell;
+          }
+        }
+        if (empty) out += empty;
+        return out;
+      });
+      return `${rows.join('/')} ${s.turn} ${s.castling} ${s.enPassant} ${s.halfmove} ${s.fullmove}`;
+    }
+
+    function isWhite(p) { return p && p === p.toUpperCase(); }
+
+    function render() {
+      const boardEl = document.getElementById('board');
+      boardEl.innerHTML = '';
+      for (let r = 0; r < 8; r++) {
+        for (let c = 0; c < 8; c++) {
+          const cell = document.createElement('div');
+          const isLight = (r + c) % 2 === 0;
+          cell.className = `cell ${isLight ? 'light' : 'dark'}`;
+          if (selected && selected.r === r && selected.c === c) {
+            cell.classList.add('selected');
+          }
+          const piece = state.board[r][c];
+          cell.textContent = GLYPHS[piece] || '';
+          cell.onclick = () => onCellClick(r, c);
+          boardEl.appendChild(cell);
+        }
+      }
+      document.getElementById('status').textContent =
+        state.turn === 'w' ? 'Turno de las Blancas' : 'Turno de las Negras';
+    }
+
+    function onCellClick(r, c) {
+      const piece = state.board[r][c];
+      if (selected) {
+        if (selected.r === r && selected.c === c) {
+          selected = null;
+          render();
+          return;
+        }
+        const moving = state.board[selected.r][selected.c];
+        if (moving && ((state.turn === 'w') === isWhite(moving))) {
+          history.push(toFen(state));
+          state.board[r][c] = moving;
+          state.board[selected.r][selected.c] = '';
+          if (moving === 'P' && r === 0) state.board[r][c] = 'Q';
+          if (moving === 'p' && r === 7) state.board[r][c] = 'q';
+          if (state.turn === 'b') state.fullmove = String(Number(state.fullmove) + 1);
+          state.turn = state.turn === 'w' ? 'b' : 'w';
+          selected = null;
+          setMsg('Jugada lista para enviar.');
+          render();
+          return;
+        }
+      }
+      if (piece && ((state.turn === 'w') === isWhite(piece))) {
+        selected = { r, c };
+      } else {
+        selected = null;
+      }
+      render();
+    }
+
+    function buildShareUrl() {
+      const url = new URL(window.location.href);
+      url.searchParams.set('p', encodeURIComponent(toFen(state)));
+      return url.toString();
+    }
+
+    function sendWhatsApp() {
+      const phone = document.getElementById('phone').value.replace(/\D/g, '');
+      localStorage.setItem('ajedrez_wa_phone', phone);
+      const link = buildShareUrl();
+      const text = encodeURIComponent(`Mi jugada de ajedrez: ${link}`);
+      const waUrl = phone ? `https://wa.me/${phone}?text=${text}` : `https://wa.me/?text=${text}`;
+      window.open(waUrl, '_blank', 'noopener,noreferrer');
+    }
+
+    async function copyLink() {
+      const link = buildShareUrl();
+      try {
+        await navigator.clipboard.writeText(link);
+        setMsg('Enlace copiado.');
+      } catch {
+        document.getElementById('manualInput').value = link;
+        setMsg('Copia el enlace desde el cuadro de texto.');
+      }
+    }
+
+    function loadFromString(raw) {
+      if (!raw) return false;
+      let candidate = raw.trim();
+      try {
+        if (candidate.includes('http') || candidate.includes('?p=') || candidate.includes('#p=')) {
+          const normalized = candidate.startsWith('http') ? candidate : `https://x.local/${candidate.replace(/^[/?#]+/, '')}`;
+          const parsedUrl = new URL(normalized);
+          const qp = parsedUrl.searchParams.get('p');
+          if (qp) candidate = decodeURIComponent(qp);
+          else if (parsedUrl.hash.includes('p=')) {
+            candidate = decodeURIComponent(parsedUrl.hash.split('p=')[1].split('&')[0]);
+          }
+        }
+      } catch {}
+      const next = parseFen(candidate);
+      if (!next) return false;
+      history.push(toFen(state));
+      state = next;
+      selected = null;
+      render();
+      setMsg('Partida cargada.');
+      return true;
+    }
+
+    function loadManual() {
+      const val = document.getElementById('manualInput').value;
+      if (!loadFromString(val)) setMsg('No se pudo leer ese enlace o código.');
+    }
+
+    function undoMove() {
+      if (!history.length) return;
+      state = parseFen(history.pop()) || parseFen(START_FEN);
+      selected = null;
+      render();
+      setMsg('Movimiento deshecho.');
+    }
+
+    function resetGame() {
+      history = [];
+      state = parseFen(START_FEN);
+      selected = null;
+      render();
+      setMsg('Partida reiniciada.');
+    }
+
+    function setMsg(text) {
+      document.getElementById('msg').textContent = text;
+    }
+
+    const savedPhone = localStorage.getItem('ajedrez_wa_phone');
+    if (savedPhone) document.getElementById('phone').value = savedPhone;
+
+    const params = new URLSearchParams(window.location.search);
+    const hashMatch = window.location.hash.match(/p=([^&]+)/);
+    const initialParam = params.get('p') || (hashMatch ? hashMatch[1] : '');
+    if (initialParam) {
+      const loaded = parseFen(decodeURIComponent(initialParam));
+      if (loaded) state = loaded;
+    }
+    render();
+  </script>
+</body>
+</html>
